@@ -1,0 +1,59 @@
+<script type="module">
+import * as duckdb from "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@latest/dist/duckdb-browser.js";
+
+const resultsDiv = document.getElementById('results');
+const runButton = document.getElementById('run');
+const queryInput = document.getElementById('query');
+
+let db;
+let conn;
+
+async function initDuckDB() {
+    const bundle = await duckdb.selectBundle({
+        mvp: {
+            mainModule: "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@latest/dist/duckdb-mvp.wasm",
+            mainWorker: "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@latest/dist/duckdb-browser-mvp.worker.js"
+        }
+    });
+    const worker = new duckdb.AsyncDuckDB(bundle.mainWorker);
+    await worker.instantiate(bundle.mainModule);
+    db = worker;
+    conn = await db.connect();
+
+    // ✅ Fetch and register the packaged DuckDB file
+    const response = await fetch('mydata.duckdb');
+    const buffer = new Uint8Array(await response.arrayBuffer());
+    await db.registerFileBuffer('mydata.duckdb', buffer);
+    await conn.query(`ATTACH 'mydata.duckdb' AS local_db;`);
+    console.log('Database loaded successfully!');
+}
+
+await initDuckDB();
+
+runButton.addEventListener('click', async () => {
+    const query = queryInput.value;
+    try {
+        const result = await conn.query(query);
+        renderResults(result);
+    } catch (error) {
+        resultsDiv.innerHTML = `<p style="color:red;">Error: ${error.message}</p>`;
+    }
+});
+
+function renderResults(result) {
+    let html = '<table><tr>';
+    result.schema.fields.forEach(field => {
+        html += `<th>${field.name}</th>`;
+    });
+    html += '</tr>';
+    result.toArray().forEach(row => {
+        html += '<tr>';
+        row.forEach(cell => {
+            html += `<td>${cell}</td>`;
+        });
+        html += '</tr>';
+    });
+    html += '</table>';
+    resultsDiv.innerHTML = html;
+}
+</script>
