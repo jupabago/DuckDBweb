@@ -1,59 +1,138 @@
-<script type="module">
-import * as duckdb from "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@latest/dist/duckdb-browser.js";
 
-const resultsDiv = document.getElementById('results');
-const runButton = document.getElementById('run');
-const queryInput = document.getElementById('query');
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>DuckDB Browser Query Tool</title>
+  <style>
+    :root { --brand:#0078d7; --bg:#f6f8fa; --card:#fff; --text:#24292e; --muted:#6a737d; --error:#b00020; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 24px; }
+    h1 { text-align: center; margin: 0 0 16px; }
+    .container { max-width: 960px; margin: 0 auto; background: var(--card); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,0.06); padding: 24px; }
+    .row { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; }
+    textarea { width: 100%; min-height: 120px; padding: 10px; font-size: 15px; border: 1px solid #d0d7de; border-radius: 6px; resize: vertical; }
+    button { background: var(--brand); color:#fff; border:none; border-radius:6px; padding:10px 16px; font-size:15px; cursor:pointer; }
+    button:hover { background:#005fa3; }
+    #status { margin:10px 0; color:var(--muted); white-space:pre-line; }
+    #results { margin-top:16px; overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; }
+    th, td { border:1px solid #d0d7de; padding:8px; text-align:left; }
+    th { background:var(--brand); color:#fff; position:sticky; top:0; }
+    .error { color:var(--error); font-weight:600; }
+    .footer { text-align:center; color:var(--muted); margin-top:16px; font-size:13px; }
+    code { background:#f0f3f6; padding:2px 6px; border-radius:4px; }
+  </style>
+</head>
+<body>
+  <h1>DuckDB Browser Query Tool</h1>
+  <div class="container">
+    <div id="status">Initializing…</div>
 
-let db;
-let conn;
+    <label for="query"><strong>SQL query</strong></label>
+    <textarea id="query">-- Try a table name below
+SELECT * FROM my_table LIMIT 10;</textarea>
 
-async function initDuckDB() {
-    const bundle = await duckdb.selectBundle({
-        mvp: {
-            mainModule: "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@latest/dist/duckdb-mvp.wasm",
-            mainWorker: "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@latest/dist/duckdb-browser-mvp.worker.js"
-        }
-    });
-    const worker = new duckdb.AsyncDuckDB(bundle.mainWorker);
-    await worker.instantiate(bundle.mainModule);
-    db = worker;
-    conn = await db.connect();
+    <div class="row">
+      <div><small class="muted">Database: <code>./mydata.duckdb</code> (bundled)</small></div>
+      <div><button id="run">Run Query</button></div>
+    </div>
 
-    // ✅ Fetch and register the packaged DuckDB file
-    const response = await fetch('mydata.duckdb');
-    const buffer = new Uint8Array(await response.arrayBuffer());
-    await db.registerFileBuffer('mydata.duckdb', buffer);
-    await conn.query(`ATTACH 'mydata.duckdb' AS local_db;`);
-    console.log('Database loaded successfully!');
-}
+    <div id="results"></div>
+    <div class="footer">Powered by DuckDB-WASM (runs entirely in your browser)</div>
+  </div>
 
-await initDuckDB();
+  <script type="module">
+    import * as duckdb from "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.28.0/dist/duckdb-browser.js";
 
-runButton.addEventListener('click', async () => {
-    const query = queryInput.value;
-    try {
-        const result = await conn.query(query);
-        renderResults(result);
-    } catch (error) {
-        resultsDiv.innerHTML = `<p style="color:red;">Error: ${error.message}</p>`;
-    }
-});
+    const statusEl = document.getElementById('status');
+    const resultsEl = document.getElementById('results');
+    const runBtn    = document.getElementById('run');
+    const queryEl   = document.getElementById('query');
 
-function renderResults(result) {
-    let html = '<table><tr>';
-    result.schema.fields.forEach(field => {
-        html += `<th>${field.name}</th>`;
-    });
-    html += '</tr>';
-    result.toArray().forEach(row => {
-        html += '<tr>';
-        row.forEach(cell => {
-            html += `<td>${cell}</td>`;
+    function logStatus(msg) { console.log(msg); statusEl.textContent = msg; }
+    function showError(err) { console.error(err); statusEl.innerHTML = `<span class="error">Error:</span> ${err?.message || err}`; }
+
+    let db, conn;
+
+    async function init() {
+      try {
+        logStatus('Selecting WASM bundle…');
+        const bundle = await duckdb.selectBundle({
+          mvp: {
+            mainModule: "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.28.0/dist/duckdb-mvp.wasm",
+            mainWorker: "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.28.0/dist/duckdb-browser-mvp.worker.js"
+          }
         });
-        html += '</tr>';
+
+        logStatus('Instantiating DuckDB…');
+        const worker = new duckdb.AsyncDuckDB(bundle.mainWorker);
+        await worker.instantiate(bundle.mainModule);
+        db = worker;
+
+        logStatus('Opening connection…');
+        conn = await db.connect();
+
+        const dbPath = "./mydata.duckdb";
+
+        logStatus(`Fetching ${dbPath}…`);
+        const resp = await fetch(dbPath, { cache: "no-store" });
+        if (!resp.ok) throw new Error(`Failed to fetch ${dbPath}: HTTP ${resp.status}`);
+        const buffer = new Uint8Array(await resp.arrayBuffer());
+
+        logStatus('Registering database file buffer…');
+        await db.registerFileBuffer(dbPath, buffer);
+
+        logStatus('Attaching database…');
+        await conn.query(`ATTACH '${dbPath}' AS local_db; SET search_path=local_db;`);
+
+        const tables = await conn.query(`SELECT table_name FROM duckdb_tables() ORDER BY 1;`);
+        const names = tables.toArray().map(r => r[0]).join(', ');
+        logStatus(`Ready. Found tables: ${names || 'none found'}.`);
+      } catch (err) {
+        showError(err);
+      }
+    }
+
+    await init();
+
+    runBtn.addEventListener('click', async () => {
+      resultsEl.innerHTML = '';
+      statusEl.textContent = 'Running query…';
+      const q = queryEl.value;
+      try {
+        const res = await conn.query(q);
+        renderResults(res);
+        statusEl.textContent = 'Done.';
+      } catch (err) {
+        showError(err);
+      }
     });
-    html += '</table>';
-    resultsDiv.innerHTML = html;
-}
-</script>
+
+    function renderResults(res) {
+      const cols = res.schema.fields.map(f => f.name);
+      const rows = res.toArray();
+      if (!rows.length) { resultsEl.innerHTML = '<p><em>No rows returned.</em></p>'; return; }
+
+      let html = '<table><thead><tr>';
+      for (const c of cols) html += `<th>${c}</th>`;
+      html += '</tr></thead><tbody>';
+      for (const row of rows) {
+        html += '<tr>';
+        for (const cell of row) {
+          const v = (cell === null || cell === undefined) ? '' : cell;
+          html += `<td>${escapeHtml(String(v))}</td>`;
+        }
+        html += '</tr>';
+      }
+      html += '</tbody></table>';
+      resultsEl.innerHTML = html;
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/[&<>"']/g, (m) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[m]));
+    }
+  </script>
+</body>
+</html>
+
